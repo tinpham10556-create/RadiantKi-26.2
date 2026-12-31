@@ -22,6 +22,8 @@ public class RadiantKiMod implements ModInitializer {
     public static final Item VFX_AURA_FLAME = registerVfxItem("vfx_aura_flame");
     public static final Item VFX_GROUND_CRATER = registerVfxItem("vfx_ground_crater");
     public static final Item VFX_PILLAR_BEAM = registerVfxItem("vfx_pillar_beam");
+    public static final Item VFX_KAME_BEAM = registerVfxItem("vfx_kame_beam");
+    public static final Item VFX_FLIGHT_TRAIL = registerVfxItem("vfx_flight_trail");
     public static final Item VFX_SHOCKWAVE_RING = registerVfxItem("vfx_shockwave_ring");
     public static final Item VFX_SPIRIT_ORB = registerVfxItem("vfx_spirit_orb");
     public static final Item VFX_LIGHTNING_ARC = registerVfxItem("vfx_lightning_arc");
@@ -44,6 +46,6 @@ public class RadiantKiMod implements ModInitializer {
             output.accept(GOD_WAND); output.accept(SKILL_AWAKENING); output.accept(SKILL_KIBLAST); output.accept(SKILL_FLIGHT); output.accept(SKILL_SPIRITBOMB);
         });
         ServerTickEvents.END_SERVER_TICK.register(SkillManager::onServerTick);
-        LOGGER.info("Radiant Ki (Fabric 0.20.1 / MC 26.2) loaded!");
+        LOGGER.info("Radiant Ki v1.3.0 (Volumetric 3D VFX - Fabric 0.20.1 / MC 26.2) loaded!");
     }
 }
