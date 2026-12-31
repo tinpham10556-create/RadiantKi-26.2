@@ -1,5 +1,6 @@
 package com.radiantki;
 
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -17,26 +18,29 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
 import java.util.*;
 
 public class SkillManager {
     public static final String[] SKILL_NAMES = {
-        "§bThuc Tinh God Ki (3D Pillar)",
-        "§bSong Ki 3D (Kamehameha)",
-        "§bLuot Bay Ki 3D (Burst Flight)",
-        "§bQua Cau Kenh Khi 3D (World Sphere)"
+        "§bThức Tỉnh God Ki",
+        "§bSóng Ki (Kamehameha)",
+        "§bLướt Bay Ki Siêu Tốc",
+        "§bQuả Cầu Kênh Khi (Spirit Bomb)"
     };
-    private static final int[] COOLDOWNS = {200, 80, 40, 280};
-    private static final DustParticleOptions CYAN_DUST = new DustParticleOptions(0x2EC5FF, 2.4f);
-    private static final DustParticleOptions BRIGHT_BLUE = new DustParticleOptions(0xB8F4FF, 3.2f);
+
+    private static final int[] COOLDOWNS = {200, 80, 40, 300};
+    private static final DustParticleOptions CYAN_DUST = new DustParticleOptions(0x2EC5FF, 1.4f);
+    private static final DustParticleOptions BRIGHT_BLUE = new DustParticleOptions(0xA8F0FF, 1.8f);
+
     private static final Map<UUID, Integer> SELECTED = new HashMap<>();
     private static final Map<UUID, Long> AWAKENED_UNTIL = new HashMap<>();
     private static final Map<String, Long> COOLDOWN_MAP = new HashMap<>();
     private static final List<ActiveTask> TASKS = new ArrayList<>();
     private static long tickCounter = 0;
+    private static long vfxSeq = 0;
 
     public static int getSelectedSkill(ServerPlayer player) {
         return SELECTED.getOrDefault(player.getUUID(), 0);
@@ -54,10 +58,15 @@ public class SkillManager {
         String key = player.getUUID() + ":" + skillId;
         long expire = COOLDOWN_MAP.getOrDefault(key, 0L);
         if (tickCounter < expire) {
-            player.sendSystemMessage(Component.literal(String.format("§cCooldown: §e%.1fs", (expire - tickCounter) / 20.0)), true);
+            double left = (expire - tickCounter) / 20.0;
+            player.sendSystemMessage(
+                    Component.literal(String.format(Locale.ROOT, "§cĐang hồi chiêu: §e%.1fs", left)),
+                    true
+            );
             return;
         }
         COOLDOWN_MAP.put(key, tickCounter + COOLDOWNS[skillId]);
+
         switch (skillId) {
             case 0 -> startAwakening(player);
             case 1 -> startKiWave(player);
@@ -67,317 +76,304 @@ public class SkillManager {
         }
     }
 
-    private static void cmd(MinecraftServer server, String command) {
-        try {
-            server.getCommands().performPrefixedCommand(
-                server.createCommandSourceStack().withSuppressedOutput(),
-                command
-            );
-        } catch (Exception ignored) {}
+    private static String nextTag(String prefix) {
+        return "rki_" + prefix + "_" + (++vfxSeq);
     }
 
-    private static String f(double v) {
-        return String.format(Locale.US, "%.2f", v);
+    private static void runCmd(ServerLevel level, String cmd) {
+        MinecraftServer server = level.getServer();
+        CommandSourceStack src = server.createCommandSourceStack()
+                .withSuppressedOutput()
+                .withLevel(level);
+        server.getCommands().performPrefixedCommand(src, cmd);
     }
 
-    private static void summonBlockDisplay(MinecraftServer server, double x, double y, double z,
-            String blockName, String tag, double tx, double ty, double tz, double sx, double sy, double sz) {
-        String nbt = String.format(Locale.US,
-            "{block_state:{Name:\"minecraft:%s\"},Tags:[\"rki_vfx\",\"%s\"],brightness:{block:15,sky:15},view_range:6.0f," +
-            "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]," +
-            "translation:[%.2ff,%.2ff,%.2ff],scale:[%.2ff,%.2ff,%.2ff]}}",
-            blockName, tag, tx, ty, tz, sx, sy, sz
-        );
-        cmd(server, "execute in minecraft:overworld run summon minecraft:block_display "
-            + f(x) + " " + f(y) + " " + f(z) + " " + nbt);
+    private static String fmt(double v) {
+        return String.format(Locale.ROOT, "%.3f", v);
     }
 
-    private static void summonBlockDisplayAt(ServerPlayer player, double x, double y, double z,
-            String blockName, String tag, double tx, double ty, double tz, double sx, double sy, double sz) {
-        String dim = player.level().dimension().identifier().toString();
-        String nbt = String.format(Locale.US,
-            "{block_state:{Name:\"minecraft:%s\"},Tags:[\"rki_vfx\",\"%s\"],brightness:{block:15,sky:15},view_range:6.0f," +
-            "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]," +
-            "translation:[%.2ff,%.2ff,%.2ff],scale:[%.2ff,%.2ff,%.2ff]}}",
-            blockName, tag, tx, ty, tz, sx, sy, sz
-        );
-        cmd(player.level().getServer(), "execute in " + dim + " run summon minecraft:block_display "
-            + f(x) + " " + f(y) + " " + f(z) + " " + nbt);
+    private static String quatY(double deg) {
+        double rad = Math.toRadians(deg) * 0.5;
+        return String.format(Locale.ROOT, "[0f,%.4ff,0f,%.4ff]", Math.sin(rad), Math.cos(rad));
     }
 
-    private static void killTag(MinecraftServer server, String tag) {
-        cmd(server, "kill @e[type=minecraft:block_display,tag=" + tag + "]");
+    private static String spawnVfx(ServerLevel level, String itemId, double x, double y, double z,
+                                   float sx, float sy, float sz, double rotYDeg, String billboard, String prefix) {
+        String tag = nextTag(prefix);
+        String cmd = String.format(Locale.ROOT,
+                "summon minecraft:item_display %s %s %s {Tags:[\"rki_vfx\",\"%s\"],"
+                        + "item:{id:\"radiantki:%s\",count:1},billboard:\"%s\","
+                        + "brightness:{block:15,sky:15},view_range:4.0f,"
+                        + "transformation:{left_rotation:%s,right_rotation:[0f,0f,0f,1f],"
+                        + "translation:[0f,0f,0f],scale:[%.3ff,%.3ff,%.3ff]}}",
+                fmt(x), fmt(y), fmt(z), tag, itemId, billboard, quatY(rotYDeg), sx, sy, sz);
+        runCmd(level, cmd);
+        return tag;
     }
 
-    private static void scaleTag(MinecraftServer server, String tag, double tx, double ty, double tz,
-            double sx, double sy, double sz, int interpTicks) {
-        String data = String.format(Locale.US,
-            "{start_interpolation:0,interpolation_duration:%d," +
-            "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]," +
-            "translation:[%.2ff,%.2ff,%.2ff],scale:[%.2ff,%.2ff,%.2ff]}}",
-            interpTicks, tx, ty, tz, sx, sy, sz
-        );
-        cmd(server, "execute as @e[type=minecraft:block_display,tag=" + tag + "] run data merge entity @s " + data);
+    private static void animVfx(ServerLevel level, String tag, float sx, float sy, float sz,
+                                double rotYDeg, int interpTicks) {
+        String cmd = String.format(Locale.ROOT,
+                "execute as @e[type=minecraft:item_display,tag=%s,limit=1] run data merge entity @s "
+                        + "{start_interpolation:0,interpolation_duration:%d,"
+                        + "transformation:{left_rotation:%s,right_rotation:[0f,0f,0f,1f],"
+                        + "translation:[0f,0f,0f],scale:[%.3ff,%.3ff,%.3ff]}}",
+                tag, interpTicks, quatY(rotYDeg), sx, sy, sz);
+        runCmd(level, cmd);
     }
 
-    private static void spawnRing3D(ServerPlayer player, Vec3 center, double radius, String tag, String blockName) {
-        int segs = 16;
-        for (int i = 0; i < segs; i++) {
-            double a = (i / (double) segs) * Math.PI * 2.0;
-            double px = center.x + Math.cos(a) * radius;
-            double pz = center.z + Math.sin(a) * radius;
-            summonBlockDisplayAt(player, px, center.y, pz, blockName, tag, -0.9, -0.18, -0.9, 1.8, 0.36, 1.8);
-        }
+    private static void moveVfx(ServerLevel level, String tag, double x, double y, double z) {
+        runCmd(level, String.format(Locale.ROOT,
+                "tp @e[type=minecraft:item_display,tag=%s,limit=1] %s %s %s",
+                tag, fmt(x), fmt(y), fmt(z)));
     }
 
-    // =========================================================
-    // Skill 0: 3D God Ki Awakening Pillar + Rings + Floating Debris
-    // =========================================================
+    private static void killVfx(ServerLevel level, String tag) {
+        runCmd(level, "kill @e[type=minecraft:item_display,tag=" + tag + "]");
+    }
+
     private static void startAwakening(ServerPlayer player) {
         ServerLevel level = player.level();
-        MinecraftServer server = level.getServer();
         Vec3 origin = player.position();
-        String tag = "rki_aw_" + tickCounter;
-        String ringTag = "rki_awr_" + tickCounter;
-
         AWAKENED_UNTIL.put(player.getUUID(), tickCounter + 1200);
+
         player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 1200, 2, false, false));
         player.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 1200, 2, false, false));
         player.addEffect(new MobEffectInstance(MobEffects.SPEED, 1200, 2, false, false));
         player.addEffect(new MobEffectInstance(MobEffects.JUMP_BOOST, 1200, 2, false, false));
         player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 200, 2, false, false));
         player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 120, 0, false, false));
-        player.push(0, 0.65, 0);
+        player.push(0, 0.5, 0);
         player.hurtMarked = true;
 
         player.sendSystemMessage(Component.literal("§b§l✦ GOD KI AWAKENING ✦"), true);
-        level.playSound(null, origin.x, origin.y, origin.z, SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 2.2f, 1.05f);
-        level.playSound(null, origin.x, origin.y, origin.z, SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 1.4f, 1.25f);
+        level.playSound(null, origin.x, origin.y, origin.z, SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 2.0f, 1.1f);
+        level.playSound(null, origin.x, origin.y, origin.z, SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 1.2f, 1.3f);
 
-        // Solid glowing 3D pillar core + translucent outer sheath
-        summonBlockDisplayAt(player, origin.x, origin.y, origin.z, "sea_lantern", tag, -1.6, 0, -1.6, 3.2, 62.0, 3.2);
-        summonBlockDisplayAt(player, origin.x, origin.y, origin.z, "light_blue_stained_glass", tag, -3.1, 0, -3.1, 6.2, 62.0, 6.2);
-        summonBlockDisplayAt(player, origin.x, origin.y, origin.z, "cyan_stained_glass", tag, -4.4, 0, -4.4, 8.8, 62.0, 8.8);
+        String craterTag = spawnVfx(level, "vfx_ground_crater", origin.x, origin.y + 0.08, origin.z,
+                1.0f, 1.0f, 1.0f, 0, "fixed", "crater");
+        String pillarTag = spawnVfx(level, "vfx_pillar_beam", origin.x, origin.y + 10.0, origin.z,
+                0.8f, 10.0f, 0.8f, 0, "vertical", "pillar");
+        String auraTag1 = spawnVfx(level, "vfx_aura_flame", origin.x, origin.y + 1.3, origin.z,
+                2.6f, 3.0f, 2.6f, 0, "vertical", "aura");
 
-        // 3D ground glowing energy base
-        summonBlockDisplayAt(player, origin.x, origin.y + 0.05, origin.z, "light_blue_stained_glass", tag, -7.5, 0, -7.5, 15.0, 0.25, 15.0);
+        final List<String> waveTags = new ArrayList<>();
+        final List<String> arcTags = new ArrayList<>();
 
-        // Levitating 3D debris blocks orbiting pillar
-        for (int i = 0; i < 10; i++) {
-            double a = (i / 10.0) * Math.PI * 2.0;
-            double r = 5.5 + (i % 3) * 2.2;
-            double y = origin.y + 1.5 + (i % 4) * 2.2;
-            String blk = (i % 2 == 0) ? "grass_block" : "cobblestone";
-            summonBlockDisplayAt(player, origin.x + Math.cos(a) * r, y, origin.z + Math.sin(a) * r,
-                blk, tag, -0.5, -0.5, -0.5, 1.0, 1.0, 1.0);
-        }
-
-        TASKS.add(new ActiveTask(player, 55, (t, p) -> {
+        TASKS.add(new ActiveTask(player, 60, (t, p) -> {
             ServerLevel lvl = p.level();
-            if (t == 1 || t == 14 || t == 27) {
-                killTag(server, ringTag);
-                double rad = 4.5 + (t / 13.0) * 5.0;
-                spawnRing3D(p, origin.add(0, 0.6 + t * 0.28, 0), rad, ringTag, "sea_lantern");
-                spawnRing3D(p, origin.add(0, 6.0 + t * 0.35, 0), rad * 0.85, ringTag, "light_blue_stained_glass");
-            }
-            if (t == 8 || t == 20 || t == 34) {
-                for (int i = 0; i < 4; i++) {
-                    double a = t * 0.35 + i * (Math.PI / 2.0);
-                    spawnLightning(lvl, origin.x + Math.cos(a) * 7.5, origin.y, origin.z + Math.sin(a) * 7.5);
-                }
-                damageAround(lvl, p, origin, 12.0, 12.0f, 1.8);
+            if (t == 1) {
+                animVfx(lvl, craterTag, 8.5f, 1.0f, 8.5f, 90, 12);
+                animVfx(lvl, pillarTag, 4.8f, 26.0f, 4.8f, 0, 10);
+            } else if (t == 18) {
+                animVfx(lvl, craterTag, 10.5f, 1.0f, 10.5f, 210, 18);
+                animVfx(lvl, pillarTag, 5.6f, 28.0f, 5.6f, 0, 18);
+            } else if (t == 40) {
+                animVfx(lvl, craterTag, 0.2f, 1.0f, 0.2f, 360, 18);
+                animVfx(lvl, pillarTag, 0.1f, 28.0f, 0.1f, 0, 16);
             }
             if (t % 2 == 0) {
-                lvl.sendParticles(BRIGHT_BLUE, origin.x, origin.y + 1.5, origin.z, 6, 3.2, 1.2, 3.2, 0.04);
+                moveVfx(lvl, auraTag1, p.getX(), p.getY() + 1.4, p.getZ());
+                float pulse = 2.6f + (float) Math.sin(t * 0.45) * 0.35f;
+                animVfx(lvl, auraTag1, pulse, 3.1f + (float) Math.cos(t * 0.35) * 0.25f, pulse, 0, 2);
             }
-            if (t == 54) {
-                killTag(server, tag);
-                killTag(server, ringTag);
-                lvl.explode(p, origin.x, origin.y, origin.z, 3.0f, Level.ExplosionInteraction.NONE);
-                damageAround(lvl, p, origin, 14.0, 18.0f, 2.4);
+            if (t == 2 || t == 16 || t == 32) {
+                String wTag = spawnVfx(lvl, "vfx_shockwave_ring", origin.x, origin.y + 0.35 + (t * 0.03), origin.z,
+                        1.0f, 1.0f, 1.0f, t * 20.0, "fixed", "ring");
+                waveTags.add(wTag);
+                animVfx(lvl, wTag, 15.0f, 1.0f, 15.0f, t * 20.0 + 180.0, 18);
+            }
+            if (t == 4 || t == 12 || t == 22 || t == 34) {
+                for (int i = 0; i < 3; i++) {
+                    double a = t * 0.4 + i * (Math.PI * 2.0 / 3.0);
+                    double r = 3.2 + (i % 2) * 1.4;
+                    String aTag = spawnVfx(lvl, "vfx_lightning_arc",
+                            origin.x + Math.cos(a) * r, origin.y + 2.2 + i * 0.9, origin.z + Math.sin(a) * r,
+                            3.0f, 4.5f, 3.0f, Math.toDegrees(a), "center", "arc");
+                    arcTags.add(aTag);
+                }
+                damageAround(lvl, p, origin, 10.0, 10.0f, 1.6);
+            }
+            if (t == 10 || t == 20 || t == 30 || t == 42) {
+                for (String aTag : arcTags) killVfx(lvl, aTag);
+                arcTags.clear();
+            }
+            if (t % 3 == 0) {
+                lvl.sendParticles(BRIGHT_BLUE, origin.x, origin.y + 1.5, origin.z, 3, 1.2, 1.5, 1.2, 0.03);
+            }
+            if (t == 59) {
+                lvl.explode(p, origin.x, origin.y, origin.z, 2.2f, Level.ExplosionInteraction.NONE);
+                damageAround(lvl, p, origin, 12.0, 16.0f, 2.0);
+                killVfx(lvl, craterTag);
+                killVfx(lvl, pillarTag);
+                killVfx(lvl, auraTag1);
+                for (String w : waveTags) killVfx(lvl, w);
+                for (String a : arcTags) killVfx(lvl, a);
             }
         }));
     }
 
-    // =========================================================
-    // Skill 1: 3D Ki Wave (Solid Glowing Kamehameha Beam)
-    // =========================================================
     private static void startKiWave(ServerPlayer player) {
-        MinecraftServer server = player.level().getServer();
-        String tag = "rki_kw_" + tickCounter;
+        ServerLevel level = player.level();
         player.sendSystemMessage(Component.literal("§b§lKA... ME... HA... ME..."), true);
-        player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.6f, 1.4f);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.5f, 1.4f);
 
-        TASKS.add(new ActiveTask(player, 48, (t, p) -> {
+        Vec3 startHand = player.getEyePosition().add(player.getLookAngle().normalize().scale(1.6));
+        String chargeTag = spawnVfx(level, "vfx_spirit_orb", startHand.x, startHand.y, startHand.z,
+                0.4f, 0.4f, 0.4f, 0, "center", "kiorb");
+        final List<String> waveTags = new ArrayList<>();
+
+        TASKS.add(new ActiveTask(player, 44, (t, p) -> {
             ServerLevel lvl = p.level();
             Vec3 eye = p.getEyePosition();
             Vec3 dir = p.getLookAngle().normalize();
-            Vec3 hand = eye.add(dir.scale(1.8));
+            Vec3 hand = eye.add(dir.scale(1.7));
 
-            if (t < 15) {
-                if (t == 0) {
-                    summonBlockDisplayAt(p, hand.x, hand.y, hand.z, "sea_lantern", tag, -0.35, -0.35, -0.35, 0.7, 0.7, 0.7);
-                    summonBlockDisplayAt(p, hand.x, hand.y, hand.z, "light_blue_stained_glass", tag, -0.65, -0.65, -0.65, 1.3, 1.3, 1.3);
-                } else if (t == 6) {
-                    scaleTag(server, tag, -0.9, -0.9, -0.9, 1.8, 1.8, 1.8, 8);
-                }
-                lvl.sendParticles(BRIGHT_BLUE, hand.x, hand.y, hand.z, 5, 0.35, 0.35, 0.35, 0.03);
-            } else if (t == 15) {
-                killTag(server, tag);
-                p.sendSystemMessage(Component.literal("§b§lHA!!!"), true);
-                lvl.playSound(null, eye.x, eye.y, eye.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.8f, 1.25f);
-                // Solid segmented 3D laser beam stretching 30 blocks ahead
-                for (double d = 1.8; d <= 30.0; d += 2.2) {
-                    Vec3 pt = eye.add(dir.scale(d));
-                    summonBlockDisplayAt(p, pt.x, pt.y, pt.z, "sea_lantern", tag, -0.65, -0.65, -0.65, 1.3, 1.3, 1.3);
-                    summonBlockDisplayAt(p, pt.x, pt.y, pt.z, "light_blue_stained_glass", tag, -1.25, -1.25, -1.25, 2.5, 2.5, 2.5);
-                    damageAround(lvl, p, pt, 3.2, 10.0f, 1.4);
-                    BlockPos bp = BlockPos.containing(pt);
-                    if (!lvl.getBlockState(bp).isAir()) {
-                        lvl.explode(p, pt.x, pt.y, pt.z, 3.0f, Level.ExplosionInteraction.TNT);
-                        break;
+            if (t < 16) {
+                moveVfx(lvl, chargeTag, hand.x, hand.y, hand.z);
+                float s = 0.5f + t * 0.14f;
+                animVfx(lvl, chargeTag, s, s, s, t * 25.0, 2);
+                lvl.sendParticles(CYAN_DUST, hand.x, hand.y, hand.z, 2, 0.25, 0.25, 0.25, 0.02);
+            } else {
+                if (t == 16) {
+                    p.sendSystemMessage(Component.literal("§b§lHA!!!"), true);
+                    lvl.playSound(null, eye.x, eye.y, eye.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.6f, 1.4f);
+                    for (int i = 0; i < 4; i++) {
+                        Vec3 pt = eye.add(dir.scale(3.0 + i * 5.0));
+                        String rTag = spawnVfx(lvl, "vfx_shockwave_ring", pt.x, pt.y, pt.z,
+                                1.2f, 1.2f, 1.2f, i * 35.0, "center", "kiring");
+                        waveTags.add(rTag);
+                        animVfx(lvl, rTag, 5.5f + i * 0.8f, 5.5f + i * 0.8f, 5.5f + i * 0.8f, i * 35.0 + 180.0, 14);
                     }
                 }
-            } else if (t == 47) {
-                killTag(server, tag);
+                double dist = 2.5 + (t - 16) * 1.15;
+                Vec3 tip = eye.add(dir.scale(dist));
+                moveVfx(lvl, chargeTag, tip.x, tip.y, tip.z);
+                animVfx(lvl, chargeTag, 3.8f, 3.8f, 3.8f, t * 35.0, 2);
+                lvl.sendParticles(BRIGHT_BLUE, tip.x, tip.y, tip.z, 5, 0.4, 0.4, 0.4, 0.02);
+                damageAround(lvl, p, tip, 3.4, 9.0f, 1.2);
+
+                BlockPos bp = BlockPos.containing(tip);
+                if (!lvl.getBlockState(bp).isAir() || t == 43) {
+                    lvl.explode(p, tip.x, tip.y, tip.z, 2.5f, Level.ExplosionInteraction.TNT);
+                    killVfx(lvl, chargeTag);
+                    for (String rTag : waveTags) killVfx(lvl, rTag);
+                    waveTags.clear();
+                }
             }
         }));
     }
 
-    // =========================================================
-    // Skill 2: 3D Burst Flight + Glowing Energy Contrail Tube
-    // =========================================================
     private static void startBurstFlight(ServerPlayer player) {
-        MinecraftServer server = player.level().getServer();
-        String tag = "rki_fl_" + tickCounter;
+        ServerLevel level = player.level();
         Vec3 dir = player.getLookAngle().normalize();
-        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 90, 0, false, false));
-        player.push(dir.x * 2.6, Math.max(0.65, dir.y * 2.2 + 0.35), dir.z * 2.6);
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 80, 0, false, false));
+        player.push(dir.x * 2.4, Math.max(0.55, dir.y * 2.1 + 0.3), dir.z * 2.4);
         player.hurtMarked = true;
         player.sendSystemMessage(Component.literal("§b§l⚡ BURST FLIGHT ⚡"), true);
-        player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 1.5f, 1.25f);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 1.4f, 1.3f);
 
-        TASKS.add(new ActiveTask(player, 26, (t, p) -> {
-            if (t < 20) {
-                summonBlockDisplayAt(p, p.getX(), p.getY() + 0.8, p.getZ(), "light_blue_stained_glass", tag, -0.55, -0.55, -0.55, 1.1, 1.1, 1.1);
-                summonBlockDisplayAt(p, p.getX(), p.getY() + 0.8, p.getZ(), "sea_lantern", tag, -0.28, -0.28, -0.28, 0.56, 0.56, 0.56);
-            }
-            if (t == 25) {
-                killTag(server, tag);
-            }
-        }));
-    }
+        String ringTag = spawnVfx(level, "vfx_shockwave_ring", player.getX(), player.getY() + 0.9, player.getZ(),
+                1.0f, 1.0f, 1.0f, 0, "fixed", "flyring");
+        animVfx(level, ringTag, 7.5f, 1.0f, 7.5f, 180, 12);
+        String flameTag = spawnVfx(level, "vfx_aura_flame", player.getX(), player.getY() + 1.0, player.getZ(),
+                2.2f, 2.6f, 2.2f, 0, "vertical", "flyaura");
 
-    // =========================================================
-    // Skill 3: 3D World Sphere (Spirit Bomb) + Dome + Huge Crater
-    // =========================================================
-    private static void startSpiritBomb(ServerPlayer player) {
-        MinecraftServer server = player.level().getServer();
-        String coreTag = "rki_sb_c_" + tickCounter;
-        String shellTag = "rki_sb_s_" + tickCounter;
-        String domeTag = "rki_sb_d_" + tickCounter;
-
-        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 180, 0, false, false));
-        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 180, 3, false, false));
-        player.push(0, 0.8, 0);
-        player.hurtMarked = true;
-        player.sendSystemMessage(Component.literal("§b§l✦ WORLD SPHERE — ĐANG TỤ NĂNG LƯỢNG ✦"), true);
-        player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 1.8f, 0.65f);
-
-        final Vec3[] orbPos = { player.position().add(0, 10.0, 0) };
-        final Vec3[] dirHolder = { player.getLookAngle().normalize() };
-        final boolean[] exploded = { false };
-
-        summonBlockDisplayAt(player, orbPos[0].x, orbPos[0].y, orbPos[0].z, "sea_lantern", coreTag, -1.0, -1.0, -1.0, 2.0, 2.0, 2.0);
-        summonBlockDisplayAt(player, orbPos[0].x, orbPos[0].y, orbPos[0].z, "light_blue_stained_glass", shellTag, -1.6, -1.6, -1.6, 3.2, 3.2, 3.2);
-
-        TASKS.add(new ActiveTask(player, 115, (t, p) -> {
+        TASKS.add(new ActiveTask(player, 24, (t, p) -> {
             ServerLevel lvl = p.level();
-            if (!exploded[0]) {
-                if (t < 50) {
-                    double r = 2.0 + (t / 50.0) * 6.5;
-                    if (t % 10 == 0) {
-                        scaleTag(server, coreTag, -r * 0.5, -r * 0.5, -r * 0.5, r, r, r, 10);
-                        scaleTag(server, shellTag, -r * 0.72, -r * 0.72, -r * 0.72, r * 1.44, r * 1.44, r * 1.44, 10);
-                    }
-                    // Converging bright sparks into the giant sphere
-                    for (int i = 0; i < 6; i++) {
-                        double a = Math.random() * Math.PI * 2.0;
-                        double dist = 8.0 + (50 - t) * 0.35;
-                        lvl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
-                            orbPos[0].x + Math.cos(a) * dist,
-                            orbPos[0].y + (Math.random() - 0.4) * 10.0,
-                            orbPos[0].z + Math.sin(a) * dist, 1, 0, 0, 0, 0.02);
-                    }
-                } else {
-                    if (t == 50) {
-                        dirHolder[0] = p.getLookAngle().normalize();
-                        p.sendSystemMessage(Component.literal("§b§l✦ RADIANT NOVA! ✦"), true);
-                        lvl.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_SPAWN, SoundSource.PLAYERS, 1.8f, 1.0f);
-                    }
-                    orbPos[0] = orbPos[0].add(dirHolder[0].scale(2.0));
-                    String move = String.format(Locale.US, "tp @e[type=minecraft:block_display,tag=%s] %.2f %.2f %.2f", coreTag, orbPos[0].x, orbPos[0].y, orbPos[0].z);
-                    cmd(server, move);
-                    String move2 = String.format(Locale.US, "tp @e[type=minecraft:block_display,tag=%s] %.2f %.2f %.2f", shellTag, orbPos[0].x, orbPos[0].y, orbPos[0].z);
-                    cmd(server, move2);
-                    damageAround(lvl, p, orbPos[0], 7.0, 14.0f, 2.0);
-
-                    if (!lvl.getBlockState(BlockPos.containing(orbPos[0])).isAir() || t >= 86) {
-                        exploded[0] = true;
-                        killTag(server, coreTag);
-                        killTag(server, shellTag);
-
-                        // Giant expanding 3D explosion dome + huge spherical crater
-                        summonBlockDisplayAt(p, orbPos[0].x, orbPos[0].y, orbPos[0].z, "light_blue_stained_glass", domeTag, -2.5, -2.5, -2.5, 5.0, 5.0, 5.0);
-                        scaleTag(server, domeTag, -14.0, -14.0, -14.0, 28.0, 28.0, 28.0, 18);
-                        spawnLightning(lvl, orbPos[0].x, orbPos[0].y, orbPos[0].z);
-                        lvl.playSound(null, orbPos[0].x, orbPos[0].y, orbPos[0].z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 3.0f, 0.55f);
-                        carveSphereCrater(lvl, orbPos[0], 12);
-                        damageAround(lvl, p, orbPos[0], 22.0, 55.0f, 3.5);
-                    }
-                }
-            } else if (t == 114) {
-                killTag(server, domeTag);
+            moveVfx(lvl, flameTag, p.getX(), p.getY() + 1.0, p.getZ());
+            lvl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.getX(), p.getY() + 0.6, p.getZ(), 2, 0.25, 0.25, 0.25, 0.02);
+            if (t == 23) {
+                killVfx(lvl, ringTag);
+                killVfx(lvl, flameTag);
             }
         }));
     }
 
-    private static void carveSphereCrater(ServerLevel level, Vec3 center, int radius) {
-        BlockPos c = BlockPos.containing(center);
-        int r2 = radius * radius;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dy = -radius; dy <= radius; dy++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (dx * dx + dy * dy + dz * dz <= r2) {
-                        BlockPos pos = c.offset(dx, dy, dz);
-                        if (!level.getBlockState(pos).isAir() && !level.getBlockState(pos).is(Blocks.BEDROCK)) {
-                            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+    private static void startSpiritBomb(ServerPlayer player) {
+        ServerLevel level = player.level();
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 160, 0, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 160, 3, false, false));
+        player.push(0, 0.7, 0);
+        player.hurtMarked = true;
+        player.sendSystemMessage(Component.literal("§b§l✦ ĐANG TỤ QUẢ CẦU KÊNH KHI... ✦"), true);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 1.5f, 0.7f);
+
+        final Vec3[] orbPos = {player.position().add(0, 7.5, 0)};
+        final Vec3[] dirHolder = {player.getLookAngle().normalize()};
+        final boolean[] done = {false};
+
+        String orbTag = spawnVfx(level, "vfx_spirit_orb", orbPos[0].x, orbPos[0].y, orbPos[0].z,
+                1.2f, 1.2f, 1.2f, 0, "center", "sb");
+        String arcTag1 = spawnVfx(level, "vfx_lightning_arc", orbPos[0].x + 2.5, orbPos[0].y, orbPos[0].z,
+                2.8f, 2.8f, 2.8f, 0, "center", "sbarc");
+        String arcTag2 = spawnVfx(level, "vfx_lightning_arc", orbPos[0].x - 2.5, orbPos[0].y, orbPos[0].z,
+                2.8f, 2.8f, 2.8f, 180, "center", "sbarc");
+
+        TASKS.add(new ActiveTask(player, 96, (t, p) -> {
+            if (done[0]) return;
+            ServerLevel lvl = p.level();
+            if (t < 52) {
+                orbPos[0] = p.position().add(0, 7.5, 0);
+                moveVfx(lvl, orbTag, orbPos[0].x, orbPos[0].y, orbPos[0].z);
+                float scale = 1.4f + (t / 52.0f) * 6.2f;
+                if (t % 3 == 0) animVfx(lvl, orbTag, scale, scale, scale, t * 14.0, 3);
+                double a = t * 0.25;
+                double r = 1.8 + scale * 0.42;
+                moveVfx(lvl, arcTag1, orbPos[0].x + Math.cos(a) * r, orbPos[0].y, orbPos[0].z + Math.sin(a) * r);
+                moveVfx(lvl, arcTag2, orbPos[0].x - Math.cos(a) * r, orbPos[0].y, orbPos[0].z - Math.sin(a) * r);
+                lvl.sendParticles(CYAN_DUST, orbPos[0].x, orbPos[0].y, orbPos[0].z, 4, scale * 0.4, scale * 0.4, scale * 0.4, 0.03);
+            } else {
+                if (t == 52) {
+                    dirHolder[0] = p.getLookAngle().normalize();
+                    p.sendSystemMessage(Component.literal("§b§l✦ RADIANT NOVA! ✦"), true);
+                    lvl.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_SPAWN, SoundSource.PLAYERS, 1.4f, 1.2f);
+                    killVfx(lvl, arcTag1);
+                    killVfx(lvl, arcTag2);
+                }
+                orbPos[0] = orbPos[0].add(dirHolder[0].scale(2.1));
+                moveVfx(lvl, orbTag, orbPos[0].x, orbPos[0].y, orbPos[0].z);
+                damageAround(lvl, p, orbPos[0], 5.8, 12.0f, 1.8);
+
+                BlockPos bp = BlockPos.containing(orbPos[0]);
+                if (!lvl.getBlockState(bp).isAir() || t == 95) {
+                    Vec3 hit = orbPos[0];
+                    lvl.explode(p, hit.x, hit.y, hit.z, 8.5f, Level.ExplosionInteraction.TNT);
+                    spawnLightning(lvl, hit.x, hit.y, hit.z);
+                    damageAround(lvl, p, hit, 18.0, 45.0f, 3.0);
+                    killVfx(lvl, orbTag);
+
+                    String ic = spawnVfx(lvl, "vfx_ground_crater", hit.x, hit.y + 0.2, hit.z, 2.0f, 1.0f, 2.0f, 0, "fixed", "impcr");
+                    String ip = spawnVfx(lvl, "vfx_pillar_beam", hit.x, hit.y + 12.0, hit.z, 2.0f, 14.0f, 2.0f, 0, "vertical", "imppi");
+                    String ir = spawnVfx(lvl, "vfx_shockwave_ring", hit.x, hit.y + 0.6, hit.z, 1.5f, 1.0f, 1.5f, 0, "fixed", "impri");
+                    animVfx(lvl, ic, 16.0f, 1.0f, 16.0f, 180, 20);
+                    animVfx(lvl, ip, 7.5f, 32.0f, 7.5f, 0, 18);
+                    animVfx(lvl, ir, 22.0f, 1.0f, 22.0f, 180, 20);
+
+                    TASKS.add(new ActiveTask(p, 40, (kt, kp) -> {
+                        if (kt == 39) {
+                            killVfx(kp.level(), ic);
+                            killVfx(kp.level(), ip);
+                            killVfx(kp.level(), ir);
                         }
-                    }
+                    }));
+                    done[0] = true;
                 }
             }
-        }
+        }));
     }
 
-    // Persistent 3D Blue God Ki Flame Aura around player
     public static void onServerTick(MinecraftServer server) {
         tickCounter++;
-        if (tickCounter % 6 == 0) {
+        if (tickCounter % 4 == 0) {
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 long until = AWAKENED_UNTIL.getOrDefault(player.getUUID(), 0L);
                 if (tickCounter < until) {
-                    String aTag = "rki_aura_" + player.getId() + "_" + tickCounter;
-                    summonBlockDisplayAt(player, player.getX(), player.getY() + 0.1, player.getZ(),
-                        "light_blue_stained_glass", aTag, -0.68, 0.0, -0.68, 1.36, 2.25, 1.36);
-                    scaleTag(server, aTag, -0.9, 0.2, -0.9, 1.8, 2.7, 1.8, 6);
-                    final String cleanTag = aTag;
-                    TASKS.add(new ActiveTask(player, 7, (t, p) -> {
-                        if (t == 6) killTag(server, cleanTag);
-                    }));
-                    player.level().sendParticles(ParticleTypes.SOUL_FIRE_FLAME, player.getX(), player.getY() + 1.0, player.getZ(), 3, 0.45, 0.65, 0.45, 0.03);
+                    ServerLevel lvl = player.level();
+                    lvl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, player.getX(), player.getY() + 0.9, player.getZ(), 2, 0.45, 0.65, 0.45, 0.03);
+                    if (tickCounter % 12 == 0) {
+                        lvl.sendParticles(CYAN_DUST, player.getX(), player.getY() + 1.1, player.getZ(), 2, 0.55, 0.7, 0.55, 0.02);
+                    }
                 }
             }
         }
@@ -394,10 +390,14 @@ public class SkillManager {
     }
 
     private static void spawnLightning(ServerLevel level, double x, double y, double z) {
-        BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.withDefaultNamespace("lightning_bolt")).ifPresent(type -> {
-            Entity e = type.create(level, EntitySpawnReason.TRIGGERED);
-            if (e != null) { e.setPos(x, y, z); level.addFreshEntity(e); }
-        });
+        BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.withDefaultNamespace("lightning_bolt"))
+                .ifPresent(type -> {
+                    Entity bolt = type.create(level, EntitySpawnReason.TRIGGERED);
+                    if (bolt != null) {
+                        bolt.setPos(x, y, z);
+                        level.addFreshEntity(bolt);
+                    }
+                });
     }
 
     private static void damageAround(ServerLevel level, ServerPlayer owner, Vec3 center, double radius, float dmg, double knockback) {
@@ -412,12 +412,20 @@ public class SkillManager {
     }
 
     @FunctionalInterface
-    private interface TaskRunner { void run(int tick, ServerPlayer player); }
+    private interface TaskRunner {
+        void run(int tick, ServerPlayer player);
+    }
 
     private static class ActiveTask {
-        final ServerPlayer player; final int maxTicks; final TaskRunner runner; int tick = 0;
+        final ServerPlayer player;
+        final int maxTicks;
+        final TaskRunner runner;
+        int tick = 0;
+
         ActiveTask(ServerPlayer player, int maxTicks, TaskRunner runner) {
-            this.player = player; this.maxTicks = maxTicks; this.runner = runner;
+            this.player = player;
+            this.maxTicks = maxTicks;
+            this.runner = runner;
         }
     }
 }
