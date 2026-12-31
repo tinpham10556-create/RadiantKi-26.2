@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "radiantki",
+  "version": "${version}",
+  "name": "Radiant Ki - God Wand",
+  "description": "Dragon Ball Radiant Ki skills for Fabric 0.20.1 / Minecraft 26.2: Awakening Pillar, Ki Wave, Burst Flight & Spirit Bomb.",
+  "authors": ["RadiantKi"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": { "main": ["com.radiantki.RadiantKiMod"] },
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.2", "java": ">=25", "fabric-api": "*" }
+}
