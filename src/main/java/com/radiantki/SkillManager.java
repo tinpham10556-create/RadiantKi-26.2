@@ -1,5 +1,7 @@
 package com.radiantki;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -167,8 +169,10 @@ public class SkillManager {
         }
     }
     private static void spawnLightning(ServerLevel level, double x, double y, double z) {
-        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
-        if (bolt != null) { bolt.setPos(x, y, z); level.addFreshEntity(bolt); }
+        BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.withDefaultNamespace("lightning_bolt")).ifPresent(type -> {
+            net.minecraft.world.entity.Entity e = type.create(level, EntitySpawnReason.TRIGGERED);
+            if (e != null) { e.setPos(x, y, z); level.addFreshEntity(e); }
+        });
     }
     private static void damageAround(ServerLevel level, ServerPlayer owner, Vec3 center, double radius, float dmg, double knockback) {
         AABB box = new AABB(center.x - radius, center.y - radius, center.z - radius, center.x + radius, center.y + radius, center.z + radius);
