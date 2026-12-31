@@ -1,10 +1,18 @@
 name: Build Radiant Ki Fabric 26.2 Mod
 on: [push, workflow_dispatch]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate Animated 2D VFX Assets
+        run: |
+          pip install --quiet pillow
+          python3 scripts/generate_assets.py
       - uses: actions/setup-java@v4
         with:
           java-version: '25'
