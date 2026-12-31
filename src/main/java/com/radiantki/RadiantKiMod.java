@@ -19,12 +19,24 @@ public class RadiantKiMod implements ModInitializer {
     public static final Item SKILL_KIBLAST = registerItem("skill_kiblast", 1);
     public static final Item SKILL_FLIGHT = registerItem("skill_flight", 2);
     public static final Item SKILL_SPIRITBOMB = registerItem("skill_spiritbomb", 3);
+    public static final Item VFX_AURA_FLAME = registerVfxItem("vfx_aura_flame");
+    public static final Item VFX_GROUND_CRATER = registerVfxItem("vfx_ground_crater");
+    public static final Item VFX_PILLAR_BEAM = registerVfxItem("vfx_pillar_beam");
+    public static final Item VFX_SHOCKWAVE_RING = registerVfxItem("vfx_shockwave_ring");
+    public static final Item VFX_SPIRIT_ORB = registerVfxItem("vfx_spirit_orb");
+    public static final Item VFX_LIGHTNING_ARC = registerVfxItem("vfx_lightning_arc");
     private static Item registerItem(String name, int fixedSkillId) {
         Identifier id = Identifier.fromNamespaceAndPath(MOD_ID, name);
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
         Item.Properties props = new Item.Properties().setId(key).stacksTo(1);
         Item item = (fixedSkillId < 0) ? new GodWandItem(props, true, 0) : new GodWandItem(props, false, fixedSkillId);
         return Registry.register(BuiltInRegistries.ITEM, key, item);
+    }
+    private static Item registerVfxItem(String name) {
+        Identifier id = Identifier.fromNamespaceAndPath(MOD_ID, name);
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
+        Item.Properties props = new Item.Properties().setId(key).stacksTo(1);
+        return Registry.register(BuiltInRegistries.ITEM, key, new Item(props));
     }
     @Override
     public void onInitialize() {
